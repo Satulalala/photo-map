@@ -1,0 +1,36 @@
+name: Restore verified desktop releases
+on:
+  workflow_dispatch:
+    inputs:
+      manifest:
+        description: Release assets to restore
+        required: true
+permissions:
+  contents: write
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify and upload release files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MANIFEST: ${{ inputs.manifest }}
+        run: |
+          python3 - <<'PY'
+          import os, json, subprocess, pathlib, hashlib, re, concurrent.futures
+          data = json.loads(os.environ['MANIFEST'])
+          tag = data['tag']
+          assert tag in ('v1.3.4', 'v1.3.3', 'v1.2.0')
+          def copy(item):
+              name, url, digest = item
+              assert re.fullmatch(r'[A-Za-z0-9_.-]+', name)
+              assert url.startswith('https://release-assets.githubusercontent.com/')
+              path = pathlib.Path(name)
+              subprocess.run(['curl', '-fsS', '--retry', '3', '-o', name, url], check=True)
+              with path.open('rb') as f:
+                  assert 'sha256:' + hashlib.file_digest(f, 'sha256').hexdigest() == digest
+              subprocess.run(['gh','release','upload',tag,'--repo',os.environ['GITHUB_REPOSITORY'],'--','./'+name],check=True)
+              print(name,flush=True)
+          with concurrent.futures.ThreadPoolExecutor(4) as pool:
+              list(pool.map(copy,data['assets']))
+          PY
